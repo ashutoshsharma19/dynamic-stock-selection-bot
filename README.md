@@ -2,23 +2,23 @@ Here is your **ready-to-use `README.md` file** — you can copy-paste this direc
 
 ---
 
-# 🚀 Dynamic Stock Selection Bot
+# Dynamic Stock Selection Bot
 
 An automated NSE stock analysis system that dynamically builds a daily trading universe, performs technical screening, enriches with news sentiment, and generates structured research reports.
 
 ---
 
-## 🧠 Architecture Overview
+## Architecture Overview
 
 This bot follows a **2-level stock selection pipeline**:
 
-### 🔹 Master Universe (Weekly)
+### Master Universe (Weekly)
 
 * Source: NSE Nifty 200 (auto-downloaded)
 * File: `master_universe.txt`
 * Refresh: Weekly
 
-### 🔹 Daily Universe (Auto-generated)
+### Daily Universe (Auto-generated)
 
 * Derived from master universe via technical screening
 * File: `universe.txt`
@@ -58,7 +58,7 @@ dynamic_stock_selection_bot/
 
 ---
 
-## ⚙️ Setup Instructions
+## Setup Instructions
 
 ### 1. Install Python
 
@@ -130,7 +130,7 @@ python bot.py
 
 ---
 
-## 📊 What Happens When You Run `bot.py`
+## What Happens When You Run `bot.py`
 
 * Reads `master_universe.txt`
 * Scans all stocks
@@ -157,7 +157,7 @@ Also:
 
 ---
 
-## ⏰ Automation
+## Automation
 
 ### Option 1: Using Python Scheduler
 
@@ -196,7 +196,7 @@ python refresh_master_universe.py
 
 ---
 
-## 🧠 Features
+## Features
 
 * Technical Indicators:
 
