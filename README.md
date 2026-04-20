@@ -272,9 +272,3 @@ Built for **systematic, data-driven stock selection** 📈
 
 ---
 
-If you want next level polish, I can:
-
-* Add **GitHub badges**
-* Add **sample report screenshot**
-* Add **“How it works internally” diagram**
-* Or convert this into a **portfolio-grade project README** for job interviews
