@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+import re
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -316,10 +317,30 @@ class DynamicStockBot:
 
         return max(-8, min(8, score))
 
-    def classify_trade_type(self, total_score: float) -> str:
-        if total_score >= 75:
+    def classify_trade_type(self, indicators: Dict[str, Any], total_score: float) -> str:
+        price = indicators["latest_close"]
+        atr_ratio = indicators["atr"] / price if price else 0
+        support = indicators["support"]
+        resistance = indicators["resistance"]
+        range_width = max(resistance - support, 1e-9)
+        range_position = (price - support) / range_width
+
+        momentum_setup = (
+            indicators["volume_ratio"] >= 1.8
+            or indicators["rsi"] >= 68
+            or range_position >= 0.82
+            or atr_ratio > 0.035
+        )
+        trend_setup = (
+            indicators["trend"] == "Uptrend"
+            and 50 <= indicators["rsi"] <= 68
+            and indicators["macd"] > indicators["macd_signal"]
+            and atr_ratio <= 0.035
+        )
+
+        if total_score >= 75 and momentum_setup:
             return "Short-term"
-        if total_score >= 62:
+        if total_score >= 62 and trend_setup:
             return "Positional"
         return "Long-term"
 
@@ -332,14 +353,14 @@ class DynamicStockBot:
             return "Medium"
         return "Low"
 
-    def build_trade_levels(self, indicators: Dict[str, Any], total_score: float) -> Dict[str, float]:
+    def build_trade_levels(self, indicators: Dict[str, Any], trade_type: str) -> Dict[str, float]:
         close = indicators["latest_close"]
         atr = max(indicators["atr"], close * 0.01)
 
-        if total_score >= 75:
+        if trade_type == "Short-term":
             target = close + 1.8 * atr
             stop = close - 1.1 * atr
-        elif total_score >= 62:
+        elif trade_type == "Positional":
             target = close + 3.0 * atr
             stop = close - 1.6 * atr
         else:
@@ -399,6 +420,7 @@ class DynamicStockBot:
             news_score = self.score_news_sentiment(news_items)
             total_score = round(max(1, min(99, item["technical_score"] + news_score)), 1)
             indicators = item["indicators"]
+            trade_type = self.classify_trade_type(indicators, total_score)
 
             enriched.append({
                 "symbol": symbol,
@@ -406,9 +428,9 @@ class DynamicStockBot:
                 "technical_score": item["technical_score"],
                 "news_score": news_score,
                 "total_score": total_score,
-                "trade_type": self.classify_trade_type(total_score),
+                "trade_type": trade_type,
                 "risk_level": self.risk_level(indicators),
-                "trade_levels": self.build_trade_levels(indicators, total_score),
+                "trade_levels": self.build_trade_levels(indicators, trade_type),
                 "news": [
                     {
                         "title": n.get("title"),
@@ -443,16 +465,18 @@ Important operating rules:
 5. Do not invent facts. If data is missing, say "data unavailable".
 
 Output structure:
-A. Header
+# NSE Equity Watchlist Report
+
+## Market Snapshot
 - Date
 - Trading Day / Non-Trading Day
 - Market bias
 - Index summary
 - Preparation note
 
-B. Top 3 High-Conviction Picks
+## Top 3 High-Conviction Picks
 
-C. Remaining Opportunities
+## Remaining Opportunities
 
 For each stock include:
 - Symbol
@@ -468,9 +492,9 @@ For each stock include:
 - News summary in 1 line
 - Analyst-style insight in 2 to 3 lines
 
-D. Market Risk Summary
+## Market Risk Summary
 
-E. Disclaimer:
+## Disclaimer
 "For informational purposes only, not financial advice."
 
 Tone:
@@ -495,6 +519,21 @@ Input JSON:
             input=prompt,
         )
         return response.output_text
+
+    def normalize_report_text(self, report_text: str) -> str:
+        replacements = {
+            "## A. Header": "# NSE Equity Watchlist Report\n\n## Market Snapshot",
+            "# A. Header": "# NSE Equity Watchlist Report\n\n## Market Snapshot",
+            "## B. Top 3 High-Conviction Picks": "## Top 3 High-Conviction Picks",
+            "## C. Remaining Opportunities": "## Remaining Opportunities",
+            "## D. Market Risk Summary": "## Market Risk Summary",
+            "## E. Disclaimer": "## Disclaimer",
+        }
+
+        normalized = report_text
+        for old, new in replacements.items():
+            normalized = normalized.replace(old, new)
+        return normalized
 
     def generate_fallback_report(self, payload: Dict[str, Any]) -> str:
         market_status = payload["market_status"]
@@ -558,23 +597,92 @@ Input JSON:
     def generate_report(self, payload: Dict[str, Any]) -> str:
         if self.openai_client:
             try:
-                return self.generate_llm_report(payload)
+                return self.normalize_report_text(self.generate_llm_report(payload))
             except Exception as exc:
                 logger.warning("LLM report generation failed, using fallback report: %s", exc)
 
-        return self.generate_fallback_report(payload)
+        return self.normalize_report_text(self.generate_fallback_report(payload))
+
+    def markdown_inline_to_reportlab(self, text: str) -> str:
+        escaped = (
+            text.replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+        )
+        return re.sub(r"\*\*(.*?)\*\*", r"<b>\1</b>", escaped)
+
+    def export_report_pdf(self, report_text: str, pdf_path: Path) -> None:
+        from reportlab.lib import colors
+        from reportlab.lib.pagesizes import A4
+        from reportlab.lib.styles import getSampleStyleSheet
+        from reportlab.lib.units import inch
+        from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer
+
+        styles = getSampleStyleSheet()
+        styles["Title"].fontName = "Helvetica-Bold"
+        styles["Title"].fontSize = 18
+        styles["Title"].leading = 22
+        styles["Heading2"].fontSize = 14
+        styles["Heading2"].leading = 18
+        styles["Heading3"].fontSize = 11
+        styles["Heading3"].leading = 15
+        styles["BodyText"].fontSize = 9
+        styles["BodyText"].leading = 12
+        styles["BodyText"].spaceAfter = 4
+
+        doc = SimpleDocTemplate(
+            str(pdf_path),
+            pagesize=A4,
+            rightMargin=0.55 * inch,
+            leftMargin=0.55 * inch,
+            topMargin=0.5 * inch,
+            bottomMargin=0.5 * inch,
+            title="NSE Equity Watchlist Report",
+        )
+
+        story: List[Any] = []
+        for raw_line in report_text.splitlines():
+            line = raw_line.strip()
+            if not line:
+                story.append(Spacer(1, 6))
+                continue
+            if line == "---":
+                story.append(Spacer(1, 8))
+                continue
+
+            if line.startswith("# "):
+                story.append(Paragraph(self.markdown_inline_to_reportlab(line[2:]), styles["Title"]))
+            elif line.startswith("## "):
+                story.append(Paragraph(self.markdown_inline_to_reportlab(line[3:]), styles["Heading2"]))
+            elif line.startswith("### "):
+                story.append(Paragraph(self.markdown_inline_to_reportlab(line[4:]), styles["Heading3"]))
+            elif line.startswith("- "):
+                story.append(
+                    Paragraph(
+                        self.markdown_inline_to_reportlab(line[2:]),
+                        styles["BodyText"],
+                        bulletText="•",
+                    )
+                )
+            else:
+                story.append(Paragraph(self.markdown_inline_to_reportlab(line), styles["BodyText"]))
+
+        doc.build(story)
 
     def save_outputs(self, payload: Dict[str, Any], report_text: str) -> Dict[str, str]:
         ts = datetime.now().strftime("%Y%m%d_%H%M%S")
         json_path = self.output_dir / f"dynamic_stock_payload_{ts}.json"
-        report_path = self.output_dir / f"dynamic_stock_report_{ts}.md"
+        report_path = self.output_dir / f"NSE_Equity_Watchlist_Report_{ts}.md"
+        pdf_path = report_path.with_suffix(".pdf")
 
         json_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
         report_path.write_text(report_text, encoding="utf-8")
+        self.export_report_pdf(report_text, pdf_path)
 
         return {
             "payload_json": str(json_path),
             "report_markdown": str(report_path),
+            "report_pdf": str(pdf_path),
             "daily_universe_file": str(self.universe_file),
         }
 
